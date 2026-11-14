@@ -72,6 +72,8 @@
     </header>
 
     <main class="container">
+     <div id="aviso-respuestas" class="alerta-empleado" hidden></div>
+
 
       <!-- SOLO RRHH Y ADMINISTRADOR: RESUMEN GENERAL -->
 <section id="panel-staff" hidden>
@@ -87,6 +89,14 @@
       <option value="activo">Activo</option>
       <option value="inactivo">Inactivo</option>
     </select>
+  </div>
+
+  <!-- buscador -->
+  <div class="grupo">
+    <label for="buscar-empleado">Buscar:</label>
+    <input id="buscar-empleado" type="search"
+           placeholder="Nombre, código, puesto..."
+           autocomplete="off">
   </div>
 
   <div class="grupo">
@@ -211,6 +221,7 @@
       <!-- SOLO RRHH Y ADMINISTRADOR: SOLICITUDES POR RESOLVER -->
       <section id="panel-pendientes" hidden>
         <h2>Solicitudes por resolver</h2>
+        <p id="aviso-urgentes" class="alerta-urgentes" hidden></p>
         <p id="ayuda-pendientes" class="ayuda" hidden>⚠️ Como Gerente de Operaciones, solo ves solicitudes de empleados con puesto "Gerente".</p>
         <div class="table-wrap">
           <table id="tabla-pendientes">
@@ -264,7 +275,7 @@
             <button id="sol-cancelar" class="btn-chico" type="button" hidden>Cancelar</button>
           </div>
         </form>
-        <p class="ayuda">Los días se calculan de lunes a viernes y se descuentan los feriados registrados. Puedes corregirlos si hace falta.</p>
+        <p class="ayuda"></p>
         <p id="sol-msg" class="msg" role="status" hidden></p>
         <div class="table-wrap">
           <table id="tabla-solicitudes">

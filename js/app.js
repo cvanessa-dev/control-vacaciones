@@ -231,11 +231,19 @@
     caja.hidden = !mensaje;
   }
 
+  let temporizadorSol = null;
+  let temporizadorEmp = null;
+
   function mensajeSolicitud(texto, esError) {
     const caja = $('sol-msg');
     caja.textContent = texto || '';
     caja.className = 'msg' + (esError ? ' error' : '');
     caja.hidden = !texto;
+
+    clearTimeout(temporizadorSol);
+    if (texto) {
+      temporizadorSol = setTimeout(() => mensajeSolicitud(''), 6000);
+    }
   }
 
   function mensajeEmpleado(texto, esError) {
@@ -243,6 +251,33 @@
     caja.textContent = texto || '';
     caja.className = 'msg' + (esError ? ' error' : '');
     caja.hidden = !texto;
+
+    clearTimeout(temporizadorSol);
+    if (texto) {
+      temporizadorSol = setTimeout(() => mensajeSolicitud(''), 6000);
+    }
+  }
+
+  function limpiarPantalla() {
+    mensajeSolicitud('');
+    mensajeEmpleado('');
+
+    if ($('form-empleado')) $('form-empleado').reset();
+    if ($('panel-nuevo-empleado')) $('panel-nuevo-empleado').hidden = true;
+
+    if ($('panel-dashboard')) $('panel-dashboard').hidden = true;
+    if ($('btn-dashboard')) $('btn-dashboard').textContent = 'Ver dashboard';
+
+    ampliarTabla(false);
+
+    $('tarjetas').innerHTML = '';
+    $('aviso-saldo').hidden = true;
+    $('titulo-empleado').textContent = '';
+    $('subtitulo-empleado').textContent = '';
+    ['tabla-resumen', 'tabla-solicitudes', 'tabla-pendientes', 'tabla-periodos', 'tabla-movimientos']
+      .forEach(function (id) {
+        $(id).querySelector('tbody').innerHTML = '';
+      });
   }
 
   // ============ INICIALIZACIÓN ============
@@ -298,6 +333,10 @@
     }
     if ($('filtro-departamento')) {
       $('filtro-departamento').addEventListener('change', () => dibujarResumen());
+    }
+
+    if ($('buscar-empleado')) {
+    $('buscar-empleado').addEventListener('input', () => dibujarResumen());
     }
 
     // Eventos de empleado (solo staff)
@@ -390,6 +429,7 @@ if ($('filtro-dash-estado')) {
     misSolicitudes = [];
     empleadoActualId = null;
     salirDeEdicion();
+    limpiarPantalla();
     mostrarLogin();
   }
 
@@ -401,6 +441,7 @@ if ($('filtro-dash-estado')) {
       mostrarLogin();
       return;
     }
+    limpiarPantalla();
 
     const respuesta = await db
       .from('perfiles')
@@ -877,15 +918,41 @@ function dibujarDashboard() {
    * Carga las solicitudes del usuario actual
    */
   async function cargarMisSolicitudes() {
-    const respuesta = await db
-      .from('solicitudes_vacaciones')
-      .select('id, fecha_inicio, fecha_fin, dias_solicitados, estado, nota, respuesta, created_at')
-      .eq('empleado_id', perfil.empleado_id)
-      .order('created_at', { ascending: false });
+  const respuesta = await db
+    .from('solicitudes_vacaciones')
+    .select('id, fecha_inicio, fecha_fin, dias_solicitados, estado, nota, respuesta, created_at, visto_por_empleado')
+    .eq('empleado_id', perfil.empleado_id)
+    .order('created_at', { ascending: false });
 
-    misSolicitudes = respuesta.data || [];
-    dibujarMisSolicitudes();
-  }
+  misSolicitudes = respuesta.data || [];
+  dibujarMisSolicitudes();
+  dibujarAvisoRespuestas();
+}
+
+function dibujarAvisoRespuestas() {
+  const caja = $('aviso-respuestas');
+  if (!caja) return;
+
+  const nuevas = misSolicitudes.filter(s => s.estado !== 'pendiente' && !s.visto_por_empleado);
+  if (!nuevas.length) { caja.hidden = true; return; }
+
+  caja.innerHTML = nuevas.map(s => {
+    const aprobada = s.estado === 'aprobada';
+    return `<div class="aviso-item ${aprobada ? 'ok' : 'no'}">
+      Tu solicitud del <strong>${esc(fecha(s.fecha_inicio))}</strong> al
+      <strong>${esc(fecha(s.fecha_fin))}</strong> fue
+      <strong>${aprobada ? 'aprobada' : 'rechazada'}</strong>.
+      ${s.respuesta ? `<br><small>Respuesta: ${esc(s.respuesta)}</small>` : ''}
+    </div>`;
+  }).join('') + '<button id="btn-cerrar-aviso" class="btn-chico" type="button">Entendido</button>';
+
+  caja.hidden = false;
+  $('btn-cerrar-aviso').addEventListener('click', async function () {
+    await db.rpc('marcar_solicitudes_vistas');
+    caja.hidden = true;
+    await cargarMisSolicitudes();
+  });
+}
 
   /**
    * Dibuja la tabla de solicitudes del usuario
@@ -1009,6 +1076,8 @@ function dibujarDashboard() {
     }
   }
 
+
+
   /**
    * Entra en modo edición de una solicitud
    */
@@ -1102,11 +1171,38 @@ function dibujarDashboard() {
     dibujarPendientes(lista);
   }
 
+  // llamada: marcarUrgencia(lista);
+function diasEntre(desde, hasta) {
+  const a = new Date(desde + 'T00:00:00');
+  const b = new Date(hasta + 'T00:00:00');
+  return Math.round((b - a) / 86400000);
+}
+
+function estadoUrgencia(s) {
+  const d = new Date();
+  const hoy = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  const faltan = diasEntre(hoy, s.fecha_inicio);                 // días para que empiece
+  const espera = diasEntre(String(s.created_at).slice(0, 10), hoy); // días sin respuesta
+  if (faltan < 0) return { clase: 'vencida', texto: 'Vencida' };
+  if (faltan <= 3) return { clase: 'urgente', texto: 'Urgente' };
+  if (espera > 2) return { clase: 'espera', texto: `${espera} días sin respuesta` };
+  return null;
+}
+
+function marcarUrgencia(lista) {
+  const caja = $('aviso-urgentes');
+  if (!caja) return;
+  const n = lista.filter(s => s.empleado_id !== perfil.empleado_id && estadoUrgencia(s)).length;
+  caja.textContent = n ? `⚠️ ${n} solicitud${n === 1 ? '' : 'es'} requiere${n === 1 ? '' : 'n'} atención.` : '';
+  caja.hidden = !n;
+}
   /**
    * Dibuja la tabla de solicitudes pendientes
    */
   function dibujarPendientes(lista) {
     const cuerpo = $('tabla-pendientes').querySelector('tbody');
+
+    marcarUrgencia(lista); // antes del return, para que el aviso se oculte si la lista queda vacía
 
     if (!lista.length) {
       cuerpo.innerHTML = '<tr><td colspan="7" class="vacio">No hay solicitudes pendientes.</td></tr>';
@@ -1118,6 +1214,8 @@ function dibujarDashboard() {
       const nombre = emp ? `${emp.codigo} - ${emp.nombre}` : '-';
       const puesto = emp && emp.puesto ? emp.puesto : '-';
       const propia = s.empleado_id === perfil.empleado_id;
+      const urg = estadoUrgencia(s);
+      const etiqueta = urg ? ` <span class="etq-urg ${urg.clase}">${esc(urg.texto)}</span>` : '';
 
       const acciones = propia
         ? '<span class="ayuda">Tu solicitud la resuelve otra persona</span>'
@@ -1127,7 +1225,7 @@ function dibujarDashboard() {
            </div>`;
 
       return `<tr>
-        <td>${esc(nombre)}</td>
+        <td>${esc(nombre)}${etiqueta}</td>
         <td>${esc(puesto)}</td>
         <td>${esc(fecha(s.fecha_inicio))}</td>
         <td>${esc(fecha(s.fecha_fin))}</td>
@@ -1136,7 +1234,7 @@ function dibujarDashboard() {
         <td class="acciones">${acciones}</td>
       </tr>`;
     }).join('');
-  }
+}
 
   /**
    * Maneja clicks en la tabla de solicitudes pendientes
@@ -1226,11 +1324,23 @@ function dibujarDashboard() {
  function obtenerListaFiltrada() {
   const filtroEstado = $('filtro-estado') ? $('filtro-estado').value : 'todos';
   const filtroDepto = $('filtro-departamento') ? $('filtro-departamento').value : '';
+  const texto = $('buscar-empleado')
+    ? $('buscar-empleado').value.trim().toLowerCase()
+    : '';
 
   return saldos.filter(function (s) {
     if (filtroEstado === 'activo' && s.estado !== 'activo') return false;
     if (filtroEstado === 'inactivo' && s.estado === 'activo') return false;
     if (filtroDepto && s.departamento !== filtroDepto) return false;
+    if (texto) {
+      const contenido = [
+        s.codigo, s.nombre, s.puesto, s.departamento,
+        fecha(s.fecha_ingreso), fecha(s.fecha_salida),
+        ESTADOS[s.estado] || s.estado,
+        s.antiguedad
+      ].join(' ').toLowerCase();
+      if (!contenido.includes(texto)) return false;
+    }
     return true;
   });
 }
@@ -1240,8 +1350,6 @@ function dibujarDashboard() {
 function dibujarResumen() {
   const cuerpo = $('tabla-resumen').querySelector('tbody');
   const lista = obtenerListaFiltrada();
-
-
 
   // Mostrar mensaje si no hay resultados
   if (!lista.length) {
