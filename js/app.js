@@ -55,6 +55,7 @@
   let empleadoActualId = null;
   let misSolicitudes = [];
   let editandoId = null;
+  let feriados = {}; // ejemplo: { '2026-12-25': 1 }
 
   // ============ FUNCIONES DE CÁLCULO ============
 
@@ -123,25 +124,31 @@
   /**
    * Cuenta días hábiles (L-V) entre dos fechas (sin contar feriados)
    */
-  function diasHabiles(inicio, fin) {
-    if (!inicio || !fin || fin < inicio) return 0;
+  function aISO(d) {
+  const m = String(d.getMonth() + 1).padStart(2, '0');
+  const dd = String(d.getDate()).padStart(2, '0');
+  return `${d.getFullYear()}-${m}-${dd}`;
+}
 
-    const actual = new Date(inicio + 'T00:00:00');
-    const limite = new Date(fin + 'T00:00:00');
-    let total = 0;
-    let iteraciones = 0;
+function diasHabiles(inicio, fin) {
+  if (!inicio || !fin || fin < inicio) return 0;
 
-    while (actual <= limite && iteraciones < 400) {
-      const dia = actual.getDay();
-      // 0 = domingo, 6 = sábado
-      if (dia !== 0 && dia !== 6) {
-        total++;
-      }
-      actual.setDate(actual.getDate() + 1);
-      iteraciones++;
+  const actual = new Date(inicio + 'T00:00:00');
+  const limite = new Date(fin + 'T00:00:00');
+  let total = 0;
+  let iteraciones = 0;
+
+  while (actual <= limite && iteraciones < 400) {
+    const dia = actual.getDay();
+    if (dia !== 0 && dia !== 6) {
+      // día hábil: cuenta 1, menos la fracción si es feriado
+      total += 1 - (feriados[aISO(actual)] || 0);
     }
-    return total;
+    actual.setDate(actual.getDate() + 1);
+    iteraciones++;
   }
+  return total;
+ }
 
   // ============ FUNCIONES DE UTILIDADES ============
 
@@ -478,6 +485,7 @@ if ($('filtro-dash-estado')) {
    */
   async function refrescarTodo() {
     await cargarSaldos();
+    await cargarFeriados();
     await Promise.all([
       cargarMisSolicitudes(),
       puedeResolver() ? cargarPendientes() : Promise.resolve()
@@ -485,6 +493,14 @@ if ($('filtro-dash-estado')) {
     await mostrarEmpleado(empleadoActualId || perfil.empleado_id);
   }
 
+  /** Cargar Feriados */
+  async function cargarFeriados() {
+  const r = await db.from('feriados').select('fecha, fraccion');
+  feriados = {};
+  (r.data || []).forEach(function (f) {
+    feriados[f.fecha] = Number(f.fraccion);
+  });
+ }
   /**
    * Carga los saldos de vacaciones de todos los empleados
    */
